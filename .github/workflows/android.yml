@@ -1,0 +1,83 @@
+name: Android CI
+
+# Builds the debug and release APKs and uploads them as downloadable artifacts
+# (repo → Actions → the run → "Artifacts" at the bottom of the page).
+#
+# Runs on every push / pull request, and on demand from the "Actions" tab ("Run workflow").
+# The release APK is signed with the debug key (see app/build.gradle.kts), so it installs without a keystore.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same branch cancels the build that is still running for it.
+concurrency:
+  group: android-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.variant }} APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false # if release (R8) breaks, you still get the debug APK
+      matrix:
+        include:
+          - variant: debug
+            task: assembleDebug
+          - variant: release
+            task: assembleRelease
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v6
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle # caches ~/.gradle, keyed on the *.gradle.kts / wrapper files
+
+      # GitHub's Ubuntu image ships the Android SDK. This only installs what the project needs
+      # (compileSdk 35, AGP 8.7.3's default build-tools) if the image no longer has them.
+      - name: Make sure the Android SDK pieces are present
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SDKMANAGER" ] || SDKMANAGER="$(command -v sdkmanager || true)"
+
+          missing=()
+          [ -d "$SDK_ROOT/platforms/android-35" ]     || missing+=("platforms;android-35")
+          [ -d "$SDK_ROOT/build-tools/34.0.0" ]       || missing+=("build-tools;34.0.0")
+
+          if [ "${#missing[@]}" -eq 0 ]; then
+            echo "Android SDK already has everything needed."
+          elif [ -n "$SDKMANAGER" ]; then
+            echo "Installing: ${missing[*]}"
+            yes | "$SDKMANAGER" --licenses > /dev/null || true
+            "$SDKMANAGER" "${missing[@]}"
+          else
+            echo "::warning::sdkmanager not found; relying on Gradle to download: ${missing[*]}"
+          fi
+
+      # Git (and zips made on Windows) can drop the executable bit.
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Build ${{ matrix.variant }} APK
+        run: ./gradlew ${{ matrix.task }} --stacktrace --no-daemon
+
+      - name: Upload ${{ matrix.variant }} APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: AppleTvKeyboard-${{ matrix.variant }}-apk
+          path: app/build/outputs/apk/${{ matrix.variant }}/*.apk
+          if-no-files-found: error
+          retention-days: 30
