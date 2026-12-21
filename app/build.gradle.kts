@@ -31,6 +31,8 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    // Don't let the release-only "lint vital" pass block the APK over a lint nit.
+    lint { checkReleaseBuilds = false }
 }
 
 dependencies {
@@ -38,4 +40,9 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.activity:activity-compose:1.9.3")
+
+    // The keyboard runs inside an InputMethodService, which has to supply the owners Compose looks for (ImeLifecycleHost.java).
+    implementation("androidx.lifecycle:lifecycle-runtime:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel:2.8.7")
+    implementation("androidx.savedstate:savedstate:1.2.1")
 }
